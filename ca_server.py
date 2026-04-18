@@ -3,12 +3,8 @@ from cryptography import x509
 from cryptography.x509.oid import NameOID
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
-from zeroconf import ServiceInfo, Zeroconf
-import ssl
 import datetime
 import os
-import socket
-import atexit
 
 _UTC = datetime.timezone.utc
 
@@ -200,57 +196,10 @@ def register():
     return jsonify({"certificate": cert_pem})
 
 
-def _get_local_ip():
-    s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-    try:
-        s.connect(("8.8.8.8", 80))
-        return s.getsockname()[0]
-    except Exception:
-        return "127.0.0.1"
-    finally:
-        s.close()
-
-
-def _start_mdns(port: int):
-    local_ip = _get_local_ip()
-    info = ServiceInfo(
-        "_http._tcp.local.",
-        "ca._http._tcp.local.",
-        addresses=[socket.inet_aton(local_ip)],
-        port=port,
-        properties={"version": "1"},
-        server="ca.local.",
-    )
-    zc = Zeroconf()
-    zc.register_service(info)
-    print(f"[CA] mDNS: advertising 'ca.local' at {local_ip}:{port}")
-    return zc, info
 
 
 if __name__ == "__main__":
     load_or_create_ca()
-
     PORT = 8443
-    try:
-        zc, mdns_info = _start_mdns(PORT)
-    except Exception as e:
-        print(f"[CA] mDNS startup failed: {e}")
-        zc, mdns_info = None, None
-
-    local_ip = _get_local_ip()
-    with open("server_config.txt", "w") as f:
-        f.write(f"{local_ip}:{PORT}\n")
-    print(f"[CA] Server config written to server_config.txt: {local_ip}:{PORT}")
-
-    @atexit.register
-    def _stop_mdns():
-        if zc and mdns_info:
-            try:
-                zc.unregister_service(mdns_info)
-                zc.close()
-                print("[CA] mDNS service unregistered")
-            except Exception:
-                pass
-
     print("[CA] Starting HTTPS server on port 8443")
     app.run(host="0.0.0.0", port=PORT, ssl_context=(CA_CERT_FILE, CA_KEY_FILE))
